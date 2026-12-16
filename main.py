@@ -40,6 +40,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy.graphics import Color, Line, RoundedRectangle
 
 Window.clearcolor = (0.93, 0.94, 0.96, 1)
+Window.softinput_mode = 'below_target'
 
 CUSTOMERS_FILENAME = "customers.json"
 FUEL_PRICES_FILENAME = "fuel_prices.json"
@@ -1460,7 +1461,9 @@ class SlipAppLayout(BoxLayout):
                 # Android 7+(API 24+) FileUriExposedException 방지를 위해 file:// 폴백 없이 텍스트 전송으로 전환
                 intent.setType("text/plain")
 
-        chooser = Intent.createChooser(intent, "전표 문자 또는 앱 전송")
+        JavaString = autoclass('java.lang.String')
+        chooser_title = cast('java.lang.CharSequence', JavaString("전표 문자 또는 앱 전송"))
+        chooser = Intent.createChooser(intent, chooser_title)
         chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         return current_activity, chooser
 
