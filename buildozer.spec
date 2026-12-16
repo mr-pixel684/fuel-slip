@@ -26,8 +26,11 @@ android.permissions = WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE,READ_MEDIA_IM
 android.api = 34
 android.minapi = 24
 android.ndk = 25b
-android.archs = arm64-v8a, armeabi-v7a
+android.archs = arm64-v8a
 android.accept_sdk_license = True
+
+# python-for-android 안정 버전 고정 (Python 3.11 + Kivy 2.3.0 호환)
+p4a.branch = v2024.01.21
 
 # 기타
 log_level = 2
