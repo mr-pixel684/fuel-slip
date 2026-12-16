@@ -37,6 +37,13 @@ jobs:
           pip install --upgrade pip
           pip install https://github.com/kivy/buildozer/archive/master.zip cython==0.29.36 virtualenv
 
+      - name: Link pre-installed Android build-tools
+        run: |
+          mkdir -p ~/.buildozer/android/platform/android-sdk
+          if [ -d /usr/local/lib/android/sdk/build-tools ]; then
+            ln -sfn /usr/local/lib/android/sdk/build-tools ~/.buildozer/android/platform/android-sdk/build-tools
+          fi
+
       - name: Build APK with Buildozer
         run: |
           buildozer -v android debug
