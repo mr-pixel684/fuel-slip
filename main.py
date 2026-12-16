@@ -166,6 +166,8 @@ class SignaturePad(RelativeLayout):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.has_signature = False
+        self.strokes = []
+        self._current_stroke = None
         self._draw_background()
         self.bind(size=self._update_rect)
 
@@ -187,6 +189,8 @@ class SignaturePad(RelativeLayout):
         if self.collide_point(*touch.pos):
             local_x, local_y = self.to_local(*touch.pos)
             self.has_signature = True
+            self._current_stroke = [(local_x, local_y)]
+            self.strokes.append(self._current_stroke)
             with self.canvas:
                 Color(0.03, 0.05, 0.10, 1)
                 touch.ud['line'] = Line(points=(local_x, local_y), width=3.0)
@@ -197,13 +201,44 @@ class SignaturePad(RelativeLayout):
         if 'line' in touch.ud and self.collide_point(*touch.pos):
             local_x, local_y = self.to_local(*touch.pos)
             touch.ud['line'].points += [local_x, local_y]
+            if self._current_stroke is not None:
+                self._current_stroke.append((local_x, local_y))
             return True
         return super().on_touch_move(touch)
 
+    def on_touch_up(self, touch):
+        if 'line' in touch.ud:
+            self._current_stroke = None
+            return True
+        return super().on_touch_up(touch)
+
     def clear_pad(self):
         self.has_signature = False
+        self.strokes = []
+        self._current_stroke = None
         self.canvas.clear()
         self._draw_background()
+
+    def draw_to_pil(self, draw, box_x, box_y, box_w, box_h):
+        if not self.strokes or self.width <= 1 or self.height <= 1:
+            return
+        scale = min(box_w / float(self.width), box_h / float(self.height))
+        scaled_w = self.width * scale
+        scaled_h = self.height * scale
+        off_x = box_x + (box_w - scaled_w) / 2.0
+        off_y = box_y + (box_h - scaled_h) / 2.0
+        for stroke in self.strokes:
+            if not stroke:
+                continue
+            pts = [
+                (off_x + kx * scale, off_y + (self.height - ky) * scale)
+                for kx, ky in stroke
+            ]
+            if len(pts) == 1:
+                x, y = pts[0]
+                draw.ellipse([x - 2, y - 2, x + 2, y + 2], fill=(8, 12, 25))
+            else:
+                draw.line(pts, fill=(8, 12, 25), width=4, joint="curve")
 
 
 class SlipAppLayout(BoxLayout):
@@ -398,9 +433,9 @@ class SlipAppLayout(BoxLayout):
         total_row = BoxLayout(size_hint_y=0.55)
         total_title = Label(
             text="합계 금액",
-            size_hint_x=0.28,
+            size_hint_x=0.23,
             color=(0.06, 0.09, 0.14, 1),
-            font_size="17sp",
+            font_size="16sp",
             bold=True,
             halign="left"
         )
@@ -409,7 +444,7 @@ class SlipAppLayout(BoxLayout):
         self.total_label = Label(
             text="[b][color=#155DFC][ 경유 0L ][/color] [color=#0A0E17]0 원[/color][/b]",
             markup=True,
-            size_hint_x=0.72,
+            size_hint_x=0.77,
             font_size="21sp",
             bold=True,
             color=(0.04, 0.06, 0.10, 1),
@@ -1346,15 +1381,6 @@ class SlipAppLayout(BoxLayout):
 
             qty_str = self._format_qty_display(qty)
 
-            sig_path = os.path.join(self.data_dir, "temp_sig.png")
-            sig_exported = False
-            if self.sig_pad.has_signature and self.sig_pad.width > 1 and self.sig_pad.height > 1:
-                try:
-                    self.sig_pad.export_to_png(sig_path)
-                    sig_exported = os.path.exists(sig_path) and os.path.getsize(sig_path) > 0
-                except Exception as e:
-                    print(f"서명 이미지 내보내기 실패: {e}")
-
             slip = Image.new("RGB", (600, 840), "white")
             draw = ImageDraw.Draw(slip)
 
@@ -1396,26 +1422,8 @@ class SlipAppLayout(BoxLayout):
             draw.text((55, 444), total_line, fill=(15, 50, 130), font=font_bold)
             draw.text((50, 520), "인 수 자 :           (서명)", fill="black", font=font_body)
 
-            if sig_exported:
-                try:
-                    with Image.open(sig_path) as raw_sig:
-                        rgba_sig = raw_sig.convert("RGBA")
-                        box_w, box_h = 340, 190
-                        scale = min(box_w / max(1, rgba_sig.width), box_h / max(1, rgba_sig.height))
-                        new_w = max(1, int(round(rgba_sig.width * scale)))
-                        new_h = max(1, int(round(rgba_sig.height * scale)))
-                        sig_img = rgba_sig.resize((new_w, new_h), Image.Resampling.LANCZOS)
-                        paste_x = 190 + (box_w - new_w) // 2
-                        paste_y = 565 + (box_h - new_h) // 2
-                        slip.paste(sig_img, (paste_x, paste_y), sig_img)
-                except Exception as e:
-                    print(f"서명 합성 실패: {e}")
-                finally:
-                    try:
-                        if os.path.exists(sig_path):
-                            os.remove(sig_path)
-                    except OSError:
-                        pass
+            if self.sig_pad.has_signature:
+                self.sig_pad.draw_to_pil(draw, 190, 565, 340, 190)
 
             ts_name = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
             output_path = os.path.join(self.data_dir, f"slip_{ts_name}.png")
@@ -1539,12 +1547,13 @@ class FuelSlipApp(App):
     def build(self):
         base_dir = self.user_data_dir if platform == 'android' else os.path.dirname(os.path.abspath(__file__))
         self.root_layout = SlipAppLayout(data_dir=base_dir, size_hint_y=None)
-        initial_h = max(Window.height, 740)
-        self.root_layout.height = initial_h
+        self._max_win_h = max(Window.height, 740)
+        self.root_layout.height = self._max_win_h
 
         def _sync_height(win, w, h):
-            if Window.keyboard_height <= 0:
-                self.root_layout.height = max(h, 740)
+            if h > self._max_win_h:
+                self._max_win_h = h
+                self.root_layout.height = h
 
         Window.bind(size=_sync_height)
 
@@ -1552,6 +1561,8 @@ class FuelSlipApp(App):
             sig_pad=self.root_layout.sig_pad,
             do_scroll_x=False,
             do_scroll_y=True,
+            scroll_type=['bars', 'content'],
+            scroll_distance=10,
             bar_width="4dp"
         )
         scroll.add_widget(self.root_layout)
