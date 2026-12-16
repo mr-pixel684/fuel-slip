@@ -40,7 +40,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy.graphics import Color, Line, RoundedRectangle
 
 Window.clearcolor = (0.93, 0.94, 0.96, 1)
-Window.softinput_mode = 'below_target'
+Window.softinput_mode = 'resize'
 
 CUSTOMERS_FILENAME = "customers.json"
 FUEL_PRICES_FILENAME = "fuel_prices.json"
@@ -575,7 +575,7 @@ class SlipAppLayout(BoxLayout):
         btn = RoundedButton(
             text="확인",
             size_hint_y=None,
-            height=46,
+            height="50dp",
             bg_color=(0.10, 0.20, 0.38, 1),
             radius=10,
             color=(1, 1, 1, 1),
@@ -750,7 +750,7 @@ class SlipAppLayout(BoxLayout):
             empty_lbl = Label(
                 text="저장된 백업 파일이 없습니다.\n위 버튼을 눌러 첫 백업을 생성해 주세요.",
                 size_hint_y=None,
-                height=140,
+                height="140dp",
                 color=(0.42, 0.46, 0.54, 1),
                 font_size="15sp",
                 halign="center",
@@ -770,7 +770,7 @@ class SlipAppLayout(BoxLayout):
                     padding=[12, 6],
                     spacing=8,
                     size_hint_y=None,
-                    height=60
+                    height="68dp"
                 )
                 info_lbl = Label(
                     text=display_text,
@@ -982,6 +982,8 @@ class SlipAppLayout(BoxLayout):
         ContentValues = autoclass('android.content.ContentValues')
         MediaStoreImages = autoclass('android.provider.MediaStore$Images$Media')
         BuildVersion = autoclass('android.os.Build$VERSION')
+        JavaString = autoclass('java.lang.String')
+        JavaInteger = autoclass('java.lang.Integer')
 
         current_activity = PythonActivity.mActivity
         resolver = current_activity.getContentResolver()
@@ -990,15 +992,14 @@ class SlipAppLayout(BoxLayout):
         title = os.path.splitext(filename)[0]
 
         values = ContentValues()
-        values.put("title", title)
-        values.put("_display_name", filename)
-        values.put("mime_type", "image/png")
+        values.put("title", JavaString(title))
+        values.put("_display_name", JavaString(filename))
+        values.put("mime_type", JavaString("image/png"))
 
         sdk_int = int(BuildVersion.SDK_INT)
         if sdk_int >= 29:
-            MediaStoreMediaColumns = autoclass('android.provider.MediaStore$MediaColumns')
-            values.put(MediaStoreMediaColumns.RELATIVE_PATH, "Pictures/FuelSlips")
-            values.put(MediaStoreMediaColumns.IS_PENDING, 1)
+            values.put("relative_path", JavaString("Pictures/FuelSlips"))
+            values.put("is_pending", JavaInteger(1))
 
         insert_uri = resolver.insert(MediaStoreImages.EXTERNAL_CONTENT_URI, values)
         if insert_uri is None:
@@ -1018,7 +1019,7 @@ class SlipAppLayout(BoxLayout):
                     chunk = f.read(8192)
                     if not chunk:
                         break
-                    out_stream.write(chunk)
+                    out_stream.write(bytearray(chunk))
             out_stream.flush()
         finally:
             try:
@@ -1027,9 +1028,8 @@ class SlipAppLayout(BoxLayout):
                 pass
 
         if sdk_int >= 29:
-            MediaStoreMediaColumns = autoclass('android.provider.MediaStore$MediaColumns')
             done_values = ContentValues()
-            done_values.put(MediaStoreMediaColumns.IS_PENDING, 0)
+            done_values.put("is_pending", JavaInteger(0))
             resolver.update(insert_uri, done_values, None, None)
 
         return insert_uri
@@ -1448,14 +1448,12 @@ class SlipAppLayout(BoxLayout):
         intent.putExtra(Intent.EXTRA_SUBJECT, "유류 거래명세표")
 
         if include_stream:
-            content_uri = None
-            try:
-                content_uri = self._insert_image_to_mediastore_android(image_path)
-            except Exception as e:
-                print(f"MediaStore 등록 실패: {e}")
-
+            content_uri = self._insert_image_to_mediastore_android(image_path)
             if content_uri is not None:
+                ClipData = autoclass('android.content.ClipData')
+                JavaString = autoclass('java.lang.String')
                 intent.putExtra(Intent.EXTRA_STREAM, cast('android.os.Parcelable', content_uri))
+                intent.setClipData(ClipData.newRawUri(JavaString(""), content_uri))
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             else:
                 # Android 7+(API 24+) FileUriExposedException 방지를 위해 file:// 폴백 없이 텍스트 전송으로 전환
@@ -1510,11 +1508,54 @@ class SlipAppLayout(BoxLayout):
         popup.open()
 
 
+class SlipScrollView(ScrollView):
+    def __init__(self, sig_pad=None, **kwargs):
+        super().__init__(**kwargs)
+        self.sig_pad = sig_pad
+
+    def on_touch_down(self, touch):
+        if self.sig_pad is not None:
+            sx, sy = self.sig_pad.to_widget(*touch.pos)
+            if self.sig_pad.collide_point(sx, sy):
+                touch.push()
+                touch.x, touch.y = sx, sy
+                res = self.sig_pad.on_touch_down(touch)
+                touch.pop()
+                return res
+        return super().on_touch_down(touch)
+
+    def on_touch_move(self, touch):
+        if 'line' in touch.ud and self.sig_pad is not None:
+            sx, sy = self.sig_pad.to_widget(*touch.pos)
+            touch.push()
+            touch.x, touch.y = sx, sy
+            res = self.sig_pad.on_touch_move(touch)
+            touch.pop()
+            return res
+        return super().on_touch_move(touch)
+
+
 class FuelSlipApp(App):
     def build(self):
         base_dir = self.user_data_dir if platform == 'android' else os.path.dirname(os.path.abspath(__file__))
-        self.root_layout = SlipAppLayout(data_dir=base_dir)
-        return self.root_layout
+        self.root_layout = SlipAppLayout(data_dir=base_dir, size_hint_y=None)
+        initial_h = max(Window.height, 740)
+        self.root_layout.height = initial_h
+
+        def _sync_height(win, w, h):
+            if Window.keyboard_height <= 0:
+                self.root_layout.height = max(h, 740)
+
+        Window.bind(size=_sync_height)
+
+        scroll = SlipScrollView(
+            sig_pad=self.root_layout.sig_pad,
+            do_scroll_x=False,
+            do_scroll_y=True,
+            bar_width="4dp"
+        )
+        scroll.add_widget(self.root_layout)
+        return scroll
 
     def on_pause(self):
         if hasattr(self, 'root_layout') and self.root_layout is not None:
