@@ -25,8 +25,11 @@ for font_candidate in (
         break
 
 from kivy.app import App
+from kivy.clock import Clock
 from kivy.core.window import Window
+from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.relativelayout import RelativeLayout
 from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
@@ -40,7 +43,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy.graphics import Color, Line, RoundedRectangle
 
 Window.clearcolor = (0.93, 0.94, 0.96, 1)
-Window.softinput_mode = 'resize'
+Window.softinput_mode = ''
 
 CUSTOMERS_FILENAME = "customers.json"
 FUEL_PRICES_FILENAME = "fuel_prices.json"
@@ -1241,14 +1244,18 @@ class SlipAppLayout(BoxLayout):
             self.phone_input.text = str(info.get("phone", "") or "")
 
     def open_add_company_popup(self, instance):
-        root_box = BoxLayout(orientation='vertical', padding=16, spacing=10)
-        form_card = CardBox(orientation='vertical', bg_color=(1, 1, 1, 1), padding=14, spacing=10, size_hint_y=0.84)
+        root_box = BoxLayout(orientation='vertical', padding=12, spacing=8)
+        form_card = CardBox(orientation='vertical', bg_color=(1, 1, 1, 1), padding=12, spacing=6, size_hint_y=1)
+        form_scroll = ScrollView(do_scroll_x=False, do_scroll_y=True, scroll_type=['bars', 'content'], bar_width="4dp")
+        form_fields = BoxLayout(orientation='vertical', spacing=10, size_hint_y=None)
+        form_fields.bind(minimum_height=form_fields.setter('height'))
 
         def create_field_row(label_text, hint_text):
-            row = BoxLayout(orientation='vertical', spacing=4)
+            row = BoxLayout(orientation='vertical', spacing=4, size_hint_y=None, height=dp(68))
             lbl = Label(
                 text=label_text,
-                size_hint_y=0.38,
+                size_hint_y=None,
+                height=dp(24),
                 color=(0.06, 0.09, 0.14, 1),
                 font_size="16sp",
                 bold=True,
@@ -1260,7 +1267,8 @@ class SlipAppLayout(BoxLayout):
             inp = StyledInput(
                 hint_text=hint_text,
                 multiline=False,
-                size_hint_y=0.62,
+                size_hint_y=None,
+                height=dp(40),
                 font_size="17sp",
                 padding=[12, 8, 12, 8]
             )
@@ -1272,12 +1280,14 @@ class SlipAppLayout(BoxLayout):
         row_vehicle, new_vehicle_input = create_field_row("차량번호 (여러 대는 쉼표로 구분)", "예: 80가1111, 80가2222")
         row_phone, new_phone_input = create_field_row("휴대폰 번호", "예: 01011112222")
 
-        form_card.add_widget(row_comp)
-        form_card.add_widget(row_vehicle)
-        form_card.add_widget(row_phone)
+        form_fields.add_widget(row_comp)
+        form_fields.add_widget(row_vehicle)
+        form_fields.add_widget(row_phone)
+        form_scroll.add_widget(form_fields)
+        form_card.add_widget(form_scroll)
         root_box.add_widget(form_card)
 
-        popup_btns = BoxLayout(spacing=10, size_hint_y=0.14)
+        popup_btns = BoxLayout(spacing=10, size_hint_y=None, height=dp(46))
         cancel_btn = RoundedButton(
             text="취소",
             size_hint_x=0.35,
@@ -1306,10 +1316,27 @@ class SlipAppLayout(BoxLayout):
             title_color=(1, 1, 1, 1),
             content=root_box,
             size_hint=(0.92, 0.66),
+            pos_hint={'center_x': 0.5, 'center_y': 0.5},
             background_color=(0.12, 0.18, 0.30, 0.98),
             separator_color=(0.10, 0.48, 0.38, 1),
             separator_height=3
         )
+
+        def _adjust_popup(*_):
+            kb_h = float(getattr(Window, 'keyboard_height', 0) or 0)
+            win_h = float(Window.height)
+            if kb_h > 0:
+                avail = max(dp(240), win_h - kb_h - dp(16))
+                popup.size_hint = (0.92, None)
+                popup.height = min(win_h * 0.66, avail)
+                popup.pos_hint = {'center_x': 0.5, 'top': 0.98}
+            else:
+                popup.size_hint = (0.92, 0.66)
+                popup.pos_hint = {'center_x': 0.5, 'center_y': 0.5}
+
+        Window.bind(keyboard_height=_adjust_popup, size=_adjust_popup)
+        popup.bind(on_dismiss=lambda *_: Window.unbind(keyboard_height=_adjust_popup, size=_adjust_popup))
+        Clock.schedule_once(_adjust_popup, 0)
 
         def save_new_company(btn):
             comp = (new_company_input.text or "").strip()
@@ -1550,15 +1577,9 @@ class FuelSlipApp(App):
         self._max_win_h = max(Window.height, 740)
         self.root_layout.height = self._max_win_h
 
-        def _sync_height(win, w, h):
-            if h > self._max_win_h:
-                self._max_win_h = h
-                self.root_layout.height = h
-
-        Window.bind(size=_sync_height)
-
         scroll = SlipScrollView(
             sig_pad=self.root_layout.sig_pad,
+            size_hint=(1, None),
             do_scroll_x=False,
             do_scroll_y=True,
             scroll_type=['bars', 'content'],
@@ -1566,7 +1587,38 @@ class FuelSlipApp(App):
             bar_width="4dp"
         )
         scroll.add_widget(self.root_layout)
-        return scroll
+
+        def _is_descendant(w, ancestor):
+            cur = w
+            while cur is not None:
+                if cur is ancestor:
+                    return True
+                cur = getattr(cur, 'parent', None)
+            return False
+
+        def _scroll_focused(_dt=0):
+            for w in self.root_layout.walk(restrict=True):
+                if isinstance(w, TextInput) and w.focus and _is_descendant(w, self.root_layout):
+                    scroll.scroll_to(w, padding=dp(24))
+                    break
+
+        def _sync_layout(*_):
+            kb_h = float(getattr(Window, 'keyboard_height', 0) or 0)
+            win_h = float(Window.height)
+            if win_h > self._max_win_h:
+                self._max_win_h = win_h
+            self.root_layout.height = self._max_win_h
+            scroll.y = kb_h
+            scroll.height = max(dp(220), win_h - kb_h)
+            if kb_h > 0:
+                Clock.schedule_once(_scroll_focused, 0.05)
+
+        Window.bind(size=_sync_layout, keyboard_height=_sync_layout)
+        _sync_layout()
+
+        root_container = FloatLayout()
+        root_container.add_widget(scroll)
+        return root_container
 
     def on_pause(self):
         if hasattr(self, 'root_layout') and self.root_layout is not None:
